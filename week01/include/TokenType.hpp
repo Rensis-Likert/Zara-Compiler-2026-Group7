@@ -1,6 +1,3 @@
-#ifndef TOKENTYPE_HPP
-#define TOKENTYPE_HPP
-
 enum class TokenType {
   INTEGERLIT,
   FLOATLIT,
@@ -16,11 +13,17 @@ enum class TokenType {
   MULTIPLICATION,
   DIVISION,
   SUBTRACTION,
+  ADDITION,       // NEW: +
   GREATERTHAN,
   SEMICOLON,
   COMMA,
+  DOT,            // NEW: .
+  LEFTPAREN,      // NEW: (
+  RIGHTPAREN,     // NEW: )
   LEFTBRACE,
   RIGHTBRACE,
+  LEFTBRACKET,    // NEW: [
+  RIGHTBRACKET,   // NEW: ]
 
   IDENTIFIER,
 
@@ -29,9 +32,12 @@ enum class TokenType {
   DO,
   WHILE,
   FOR,
+  FUNCTION,       // NEW: function
+  RETURN,         // NEW: return
+  CLASS,          // NEW: class
+  NEW,            // NEW: new
+  EXTENDS,        // NEW: extends
+  THIS,           // NEW: this
 
   ENDOFFILE,
-
 };
-
-#endif // TOKENTYPE_HPP

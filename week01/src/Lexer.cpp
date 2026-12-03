@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cctype>
+#include <format>
 #include <print>
 
 #include "Keywords.hpp"
@@ -18,11 +19,22 @@ std::optional<char> Lexer::next() {
   return sourceCode_[current_ + 1];
 }
 
-void Lexer::advance() { current_++; }
+void Lexer::advance() {
+  if (!isAtEnd()) {
+    if (sourceCode_[current_] == '\n') {
+      line_++;
+      column_ = 1;
+    } else {
+      column_++;
+    }
+    current_++;
+  }
+}
 
 void Lexer::logError(const std::string &errorMessage) {
   hasError_ = true;
-  std::println(stderr, "{}", errorMessage);
+  std::println(stderr, "[Line {}, Col {}] Lexical Error: {}", line_,
+               tokenStartColumn_, errorMessage);
 }
 
 void Lexer::addToken(TokenType type, std::string str) {
@@ -31,6 +43,8 @@ void Lexer::addToken(TokenType type, std::string str) {
 
   tok.index = index;
   tok.type = type;
+  tok.line = line_;
+  tok.column = tokenStartColumn_;
   result_.tokens.push_back(tok);
 }
 
@@ -48,6 +62,8 @@ void Lexer::addToken(TokenType type) {
     tok.type = type;
     tok.index = std::nullopt;
   }
+  tok.line = line_;
+  tok.column = tokenStartColumn_;
   result_.tokens.push_back(tok);
 }
 
@@ -56,9 +72,9 @@ std::string Lexer::substring() {
 }
 
 std::optional<LexerResult> Lexer::lex() {
-
   while (!isAtEnd()) {
     start_ = current_;
+    tokenStartColumn_ = column_;
 
     switch (current()) {
     case '=': {
@@ -68,48 +84,45 @@ std::optional<LexerResult> Lexer::lex() {
       } else {
         addToken(TokenType::ASSIGNMENT);
       }
-    } break;
+      break;
+    }
     case '*':
       addToken(TokenType::MULTIPLICATION);
       break;
-    case '/':
-      addToken(TokenType::DIVISION);
+    case '/': {
+      if (next() == '/') {
+        while (!isAtEnd() && current() != '\n') {
+          advance();
+        }
+        continue;
+      } else {
+        addToken(TokenType::DIVISION);
+      }
       break;
+    }
     case '-':
       addToken(TokenType::SUBTRACTION);
+      break;
+    case '+':
+      addToken(TokenType::ADDITION);
+      break;
+    case '>':
+      addToken(TokenType::GREATERTHAN);
       break;
     case ';':
       addToken(TokenType::SEMICOLON);
       break;
-    case '"': {
-      advance(); // Consume the "
-      std::string stringlit{};
-      while (!isAtEnd() && current() != '"') {
-        if (current() == '\\') {
-          advance();
-          if (current() == '\\') {
-            stringlit += current();
-            advance();
-          } else if (current() == '"') {
-            stringlit += current();
-            advance();
-          } else {
-            logError("Unsupported escape sequence");
-          }
-        } else {
-          stringlit += current();
-          advance();
-        }
-      }
-      if (current() != '"') {
-        logError("Unclosed string literal");
-      }
-      advance(); // Consume the "
-      addToken(TokenType::STRINGLIT, stringlit);
-      break;
-    }
     case ',':
       addToken(TokenType::COMMA);
+      break;
+    case '.':
+      addToken(TokenType::DOT);
+      break;
+    case '(':
+      addToken(TokenType::LEFTPAREN);
+      break;
+    case ')':
+      addToken(TokenType::RIGHTPAREN);
       break;
     case '{':
       addToken(TokenType::LEFTBRACE);
@@ -117,13 +130,51 @@ std::optional<LexerResult> Lexer::lex() {
     case '}':
       addToken(TokenType::RIGHTBRACE);
       break;
+    case '[':
+      addToken(TokenType::LEFTBRACKET);
+      break;
+    case ']':
+      addToken(TokenType::RIGHTBRACKET);
+      break;
+    case '"': {
+      advance(); // Consume opening '"'
+      std::string stringlit{};
+      while (!isAtEnd() && current() != '"' && current() != '\n') {
+        if (current() == '\\') {
+          advance();
+          if (isAtEnd()) {
+            break;
+          }
+          if (current() == '\\' || current() == '"') {
+            stringlit += current();
+            advance();
+          } else {
+            logError(
+                std::format("Unsupported escape sequence: \\{}", current()));
+            advance();
+          }
+        } else {
+          stringlit += current();
+          advance();
+        }
+      }
+      if (isAtEnd() || current() != '"') {
+        logError("Unclosed string literal");
+        continue;
+      }
+      advance(); // Consume closing '"'
+      addToken(TokenType::STRINGLIT, stringlit);
+      continue;
+    }
     default:
-      if (std::isspace(current())) {
+      if (std::isspace(static_cast<unsigned char>(current()))) {
         advance();
         continue;
-      } else if (std::isdigit(current())) {
+      } else if (std::isdigit(static_cast<unsigned char>(current()))) {
         bool dotSeen = false;
-        while (!isAtEnd() && (std::isdigit(current()) || current() == '.')) {
+        while (!isAtEnd() &&
+               (std::isdigit(static_cast<unsigned char>(current())) ||
+                current() == '.')) {
           if (current() == '.' && !dotSeen) {
             dotSeen = true;
           } else if (current() == '.' && dotSeen) {
@@ -141,8 +192,11 @@ std::optional<LexerResult> Lexer::lex() {
           addToken(TokenType::INTEGERLIT);
         }
         continue;
-      } else if (std::isalpha(current())) {
-        while (!isAtEnd() && std::isalnum(current())) {
+      } else if (std::isalpha(static_cast<unsigned char>(current())) ||
+                 current() == '_') {
+        while (!isAtEnd() &&
+               (std::isalnum(static_cast<unsigned char>(current())) ||
+                current() == '_')) {
           advance();
         }
         auto iden = substring();
@@ -159,7 +213,10 @@ std::optional<LexerResult> Lexer::lex() {
 
     advance();
   }
+
+  tokenStartColumn_ = column_;
   addToken(TokenType::ENDOFFILE);
+
   if (hasError_) {
     return std::nullopt;
   }

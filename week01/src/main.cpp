@@ -57,13 +57,16 @@ int main() {
       Lexer lexer(fileContents);
       const auto result = lexer.lex();
       if (!result.has_value()) {
+        std::println("Lexical analysis failed for: {}\n",
+                     directoryEntry.path().filename().string());
         continue;
       }
 
       const auto tokens = result->tokens;
       const auto symbolTable = result->symTable;
       for (size_t i = 0; i < tokens.size(); i++) {
-        std::println("TYPE = {}", getTokenTypeName(tokens[i].type));
+        std::println("[{}:{}] TYPE = {}", tokens[i].line, tokens[i].column,
+                     getTokenTypeName(tokens[i].type));
         if (const auto iter = std::ranges::find(
                 LST::shouldAddLexemesToSymbolTable.begin(),
                 LST::shouldAddLexemesToSymbolTable.end(), tokens[i].type);

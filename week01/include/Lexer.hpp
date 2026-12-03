@@ -17,6 +17,9 @@ private:
 
   size_t current_{};
   size_t start_{};
+  size_t line_{1};
+  size_t column_{1};
+  size_t tokenStartColumn_{1};
   bool hasError_ = false;
 
   LexerResult result_{};
