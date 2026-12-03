@@ -1,26 +1,102 @@
 #include <algorithm>
-#include <cctype>
 #include <format>
 #include <print>
+#include <regex>
+#include <utility>
+#include <vector>
 
 #include "Keywords.hpp"
 #include "Lexer.hpp"
 
-Lexer::Lexer(const std::string_view &sourceCode) : sourceCode_(sourceCode) {}
+namespace {
+using sv_match = std::match_results<std::string_view::const_iterator>;
 
-bool Lexer::isAtEnd() { return current_ >= sourceCode_.size(); }
+struct TokenRule {
+  TokenType type;
+  std::regex pattern;
+};
 
-char Lexer::current() { return sourceCode_[current_]; }
+struct ErrorRule {
+  std::string message;
+  std::regex pattern;
+};
 
-std::optional<char> Lexer::next() {
-  if (current_ + 1 >= sourceCode_.size()) {
-    return std::nullopt;
+// Whitespace and comments (single-line // and multi-line /* ... */)
+const std::regex kSkipPattern(R"((?:[ \t\r\n]+|//[^\n]*|/\*[\s\S]*?\*/)+)");
+
+// Lexical error patterns checked BEFORE valid literals/identifiers
+const std::vector<ErrorRule> kErrorRules = {
+    {"Unclosed multi-line comment", std::regex(R"(/\*[\s\S]*)")},
+    {"Malformed floating-point literal (multiple decimal points)",
+     std::regex(R"([0-9]+\.[0-9]+\.[0-9.]*)")},
+    {"Invalid identifier starting with a digit",
+     std::regex(R"([0-9]+[a-zA-Z_][a-zA-Z0-9_]*)")},
+    {"Unclosed string literal", std::regex(R"("([^"\\\n]|\\.)*(?=\n|$))")}};
+
+// Valid Zara token regex rules ordered by priority (maximal munch)
+const std::vector<TokenRule> kTokenRules = {
+    {TokenType::FLOATLIT, std::regex(R"([0-9]+\.[0-9]+)")},
+    {TokenType::INTEGERLIT, std::regex(R"([0-9]+)")},
+    {TokenType::STRINGLIT, std::regex(R"("([^"\\\n]|\\.)*")")},
+    {TokenType::IDENTIFIER, std::regex(R"([a-zA-Z_][a-zA-Z0-9_]*)")},
+    {TokenType::EQUALITY, std::regex(R"(==)")},
+    {TokenType::ASSIGNMENT, std::regex(R"(=)")},
+    {TokenType::MULTIPLICATION, std::regex(R"(\*)")},
+    {TokenType::DIVISION, std::regex(R"(/)")},
+    {TokenType::SUBTRACTION, std::regex(R"(-)")},
+    {TokenType::ADDITION, std::regex(R"(\+)")},
+    {TokenType::GREATERTHAN, std::regex(R"(>)")},
+    {TokenType::SEMICOLON, std::regex(R"(;)")},
+    {TokenType::COMMA, std::regex(R"(,)")},
+    {TokenType::DOT, std::regex(R"(\.)")},
+    {TokenType::LEFTPAREN, std::regex(R"(\()")},
+    {TokenType::RIGHTPAREN, std::regex(R"(\))")},
+    {TokenType::LEFTBRACE, std::regex(R"(\{)")},
+    {TokenType::RIGHTBRACE, std::regex(R"(\})")},
+    {TokenType::LEFTBRACKET, std::regex(R"(\[)")},
+    {TokenType::RIGHTBRACKET, std::regex(R"(\])")}};
+
+// Strip surrounding quotes and process escaped quotes/backslashes for symbol table storage
+std::string unescapeStringLiteral(std::string_view raw) {
+  std::string result;
+  if (raw.size() < 2) {
+    return result;
   }
-  return sourceCode_[current_ + 1];
+  result.reserve(raw.size() - 2);
+  for (size_t i = 1; i + 1 < raw.size(); ++i) {
+    if (raw[i] == '\\' && i + 2 < raw.size()) {
+      ++i;
+      switch (raw[i]) {
+      case 'n':
+        result += '\n';
+        break;
+      case 't':
+        result += '\t';
+        break;
+      case '\\':
+        result += '\\';
+        break;
+      case '"':
+        result += '"';
+        break;
+      default:
+        result += raw[i];
+        break;
+      }
+    } else {
+      result += raw[i];
+    }
+  }
+  return result;
 }
+} // namespace
 
-void Lexer::advance() {
-  if (!isAtEnd()) {
+Lexer::Lexer(std::string_view sourceCode) : sourceCode_(sourceCode) {}
+
+bool Lexer::isAtEnd() const { return current_ >= sourceCode_.size(); }
+
+void Lexer::advance(size_t count) {
+  for (size_t i = 0; i < count && !isAtEnd(); ++i) {
     if (sourceCode_[current_] == '\n') {
       line_++;
       column_ = 1;
@@ -37,185 +113,90 @@ void Lexer::logError(const std::string &errorMessage) {
                tokenStartColumn_, errorMessage);
 }
 
-void Lexer::addToken(TokenType type, std::string str) {
+void Lexer::addToken(TokenType type, std::string_view lexeme) {
   Token tok;
-  const auto index = result_.symTable.add(str);
-
-  tok.index = index;
   tok.type = type;
   tok.line = line_;
   tok.column = tokenStartColumn_;
-  result_.tokens.push_back(tok);
-}
 
-void Lexer::addToken(TokenType type) {
-  Token tok;
-  if (auto iter =
-          std::ranges::find(LST::shouldAddLexemesToSymbolTable.begin(),
-                            LST::shouldAddLexemesToSymbolTable.end(), type);
-      iter != LST::shouldAddLexemesToSymbolTable.end()) {
-    auto str = substring();
-    const size_t index = result_.symTable.add(str);
-    tok.index = index;
-    tok.type = type;
+  if (std::ranges::find(LST::shouldAddLexemesToSymbolTable.begin(),
+                        LST::shouldAddLexemesToSymbolTable.end(),
+                        type) != LST::shouldAddLexemesToSymbolTable.end()) {
+    std::string storedValue = (type == TokenType::STRINGLIT)
+                                  ? unescapeStringLiteral(lexeme)
+                                  : std::string(lexeme);
+    tok.index = result_.symTable.add(storedValue);
   } else {
-    tok.type = type;
     tok.index = std::nullopt;
   }
-  tok.line = line_;
-  tok.column = tokenStartColumn_;
-  result_.tokens.push_back(tok);
-}
 
-std::string Lexer::substring() {
-  return std::string(sourceCode_.substr(start_, current_ - start_));
+  result_.tokens.push_back(tok);
 }
 
 std::optional<LexerResult> Lexer::lex() {
-  while (!isAtEnd()) {
-    start_ = current_;
-    tokenStartColumn_ = column_;
+  constexpr auto flags = std::regex_constants::match_continuous;
 
-    switch (current()) {
-    case '=': {
-      if (next() == '=') {
-        advance();
-        addToken(TokenType::EQUALITY);
-      } else {
-        addToken(TokenType::ASSIGNMENT);
-      }
-      break;
-    }
-    case '*':
-      addToken(TokenType::MULTIPLICATION);
-      break;
-    case '/': {
-      if (next() == '/') {
-        while (!isAtEnd() && current() != '\n') {
-          advance();
-        }
-        continue;
-      } else {
-        addToken(TokenType::DIVISION);
-      }
-      break;
-    }
-    case '-':
-      addToken(TokenType::SUBTRACTION);
-      break;
-    case '+':
-      addToken(TokenType::ADDITION);
-      break;
-    case '>':
-      addToken(TokenType::GREATERTHAN);
-      break;
-    case ';':
-      addToken(TokenType::SEMICOLON);
-      break;
-    case ',':
-      addToken(TokenType::COMMA);
-      break;
-    case '.':
-      addToken(TokenType::DOT);
-      break;
-    case '(':
-      addToken(TokenType::LEFTPAREN);
-      break;
-    case ')':
-      addToken(TokenType::RIGHTPAREN);
-      break;
-    case '{':
-      addToken(TokenType::LEFTBRACE);
-      break;
-    case '}':
-      addToken(TokenType::RIGHTBRACE);
-      break;
-    case '[':
-      addToken(TokenType::LEFTBRACKET);
-      break;
-    case ']':
-      addToken(TokenType::RIGHTBRACKET);
-      break;
-    case '"': {
-      advance(); // Consume opening '"'
-      std::string stringlit{};
-      while (!isAtEnd() && current() != '"' && current() != '\n') {
-        if (current() == '\\') {
-          advance();
-          if (isAtEnd()) {
-            break;
-          }
-          if (current() == '\\' || current() == '"') {
-            stringlit += current();
-            advance();
-          } else {
-            logError(
-                std::format("Unsupported escape sequence: \\{}", current()));
-            advance();
-          }
-        } else {
-          stringlit += current();
-          advance();
-        }
-      }
-      if (isAtEnd() || current() != '"') {
-        logError("Unclosed string literal");
-        continue;
-      }
-      advance(); // Consume closing '"'
-      addToken(TokenType::STRINGLIT, stringlit);
+  while (!isAtEnd()) {
+    auto beginIt = sourceCode_.begin() + static_cast<std::ptrdiff_t>(current_);
+    auto endIt = sourceCode_.end();
+    sv_match match;
+
+    // 1. Skip whitespace and comments
+    if (std::regex_search(beginIt, endIt, match, kSkipPattern, flags)) {
+      advance(static_cast<size_t>(match.length()));
       continue;
     }
-    default:
-      if (std::isspace(static_cast<unsigned char>(current()))) {
-        advance();
-        continue;
-      } else if (std::isdigit(static_cast<unsigned char>(current()))) {
-        bool dotSeen = false;
-        while (!isAtEnd() &&
-               (std::isdigit(static_cast<unsigned char>(current())) ||
-                current() == '.')) {
-          if (current() == '.' && !dotSeen) {
-            dotSeen = true;
-          } else if (current() == '.' && dotSeen) {
-            auto number = substring();
-            logError(std::format("Extraneous '.' used in definition of the "
-                                 "floating point number: {}",
-                                 number));
-          }
-          advance();
-        }
-        auto iden = substring();
-        if (iden.contains('.')) {
-          addToken(TokenType::FLOATLIT);
-        } else {
-          addToken(TokenType::INTEGERLIT);
-        }
-        continue;
-      } else if (std::isalpha(static_cast<unsigned char>(current())) ||
-                 current() == '_') {
-        while (!isAtEnd() &&
-               (std::isalnum(static_cast<unsigned char>(current())) ||
-                current() == '_')) {
-          advance();
-        }
-        auto iden = substring();
-        if (Core::keywords.contains(iden)) {
-          addToken(Core::keywords.at(iden));
-        } else {
-          addToken(TokenType::IDENTIFIER);
-        }
-        continue;
-      } else {
-        logError(std::format("Unsupported character: {}", current()));
+
+    tokenStartColumn_ = column_;
+
+    // 2. Check specific lexical error patterns first
+    bool matchedError = false;
+    for (const auto &errRule : kErrorRules) {
+      if (std::regex_search(beginIt, endIt, match, errRule.pattern, flags)) {
+        std::string_view badLexeme =
+            sourceCode_.substr(current_, static_cast<size_t>(match.length()));
+        logError(std::format("{}: '{}'", errRule.message, badLexeme));
+        advance(static_cast<size_t>(match.length()));
+        matchedError = true;
+        break;
       }
     }
+    if (matchedError) {
+      continue;
+    }
 
-    advance();
+    // 3. Match valid Zara token rules
+    bool matchedToken = false;
+    for (const auto &rule : kTokenRules) {
+      if (std::regex_search(beginIt, endIt, match, rule.pattern, flags)) {
+        std::string_view lexeme =
+            sourceCode_.substr(current_, static_cast<size_t>(match.length()));
+        TokenType resolvedType = rule.type;
+
+        if (resolvedType == TokenType::IDENTIFIER) {
+          std::string key(lexeme);
+          if (Core::keywords.contains(key)) {
+            resolvedType = Core::keywords.at(key);
+          }
+        }
+
+        addToken(resolvedType, lexeme);
+        advance(static_cast<size_t>(match.length()));
+        matchedToken = true;
+        break;
+      }
+    }
+    if (matchedToken) {
+      continue;
+    }
+
+    // 4. Fallback recovery for any unrecognized single character
+    logError(std::format("Unexpected character: '{}'", sourceCode_[current_]));
+    advance(1);
   }
 
   tokenStartColumn_ = column_;
-  addToken(TokenType::ENDOFFILE);
+  addToken(TokenType::ENDOFFILE, "");
 
   if (hasError_) {
     return std::nullopt;

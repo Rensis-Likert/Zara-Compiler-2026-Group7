@@ -1,0 +1,5 @@
+// Sample invalid Zara program testing lexical error detection & recovery
+int 99invalidVar = 10;
+float badFloat = 12.34.56;
+string greeting = "Hello Zara without closing quote
+int illegalSymbol = 5 @ 2 # 1;

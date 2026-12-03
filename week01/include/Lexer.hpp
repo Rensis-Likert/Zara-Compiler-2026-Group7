@@ -1,7 +1,11 @@
 #ifndef LEXER_HPP
 #define LEXER_HPP
 
+#include <cstddef>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "SymbolTable.hpp"
 #include "Token.hpp"
@@ -16,7 +20,6 @@ private:
   std::string_view sourceCode_;
 
   size_t current_{};
-  size_t start_{};
   size_t line_{1};
   size_t column_{1};
   size_t tokenStartColumn_{1};
@@ -25,21 +28,15 @@ private:
   LexerResult result_{};
 
 private:
-  [[nodiscard]] bool isAtEnd();
-  void advance();
-
-  [[nodiscard]] char current();
-  [[nodiscard]] std::optional<char> next();
+  [[nodiscard]] bool isAtEnd() const;
+  void advance(size_t count = 1);
 
   void logError(const std::string &errorMessage);
-
-  void addToken(TokenType type);
-  void addToken(TokenType type, std::string str);
-  [[nodiscard]] std::string substring();
+  void addToken(TokenType type, std::string_view lexeme);
 
 public:
-  Lexer(const std::string_view &sourceCode);
+  explicit Lexer(std::string_view sourceCode);
   [[nodiscard]] std::optional<LexerResult> lex();
 };
 
-#endif // LEXER_HPP
+#endif // LEXER_HPPs
